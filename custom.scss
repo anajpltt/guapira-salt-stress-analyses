@@ -1,0 +1,50 @@
+/*-- scss:defaults --*/
+// =============================================================================
+// custom.scss — ajustes visuais da página (carregado pelo _quarto.yml)
+// Variáveis do tema: https://quarto.org/docs/output-formats/html-themes.html
+// Para desativar uma linha, comece-a com //
+// =============================================================================
+
+// ---- Cores ----------------------------------------------------------------
+$primary:        #2c5f2d;   // links, sumário ativo, destaques
+$body-color:     #222222;   // texto
+$body-bg:        #ffffff;   // fundo da página
+$link-color:     $primary;
+
+// ---- Fontes ---------------------------------------------------------------
+// Fontes do sistema (funcionam sem internet). Para uma Google Font, use
+// @import url('https://fonts.googleapis.com/css2?family=Source+Sans+3&display=swap');
+// acima de "scss:defaults" e troque o nome abaixo.
+$font-family-sans-serif: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+$font-family-monospace:  Consolas, "Courier New", monospace;
+$headings-font-weight:   600;
+
+// ---- Largura do texto -----------------------------------------------------
+// (Quarto) largura da coluna principal; aumente para tabelas largas
+$grid-body-width: 900px;
+
+
+/*-- scss:rules --*/
+// Regras CSS comuns
+
+// Títulos das seções com uma linha abaixo
+h1 {
+  border-bottom: 1px solid #dddddd;
+  padding-bottom: 0.3rem;
+  margin-top: 2.5rem;
+}
+
+// Tabelas: fonte um pouco menor e legenda em negrito
+table {
+  font-size: 0.9rem;
+}
+caption {
+  font-weight: 600;
+  color: $body-color;
+}
+
+// Legendas das figuras
+.figure-caption, figcaption {
+  font-size: 0.9rem;
+  color: #555555;
+}

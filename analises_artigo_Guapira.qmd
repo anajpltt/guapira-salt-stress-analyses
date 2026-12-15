@@ -1,0 +1,757 @@
+---
+title: "*Guapira opposita*  under salt stress: intrinsic tolerance revealed by physiological and anatomical traits"
+subtitle: "Data analysis report"
+author:
+  - name: Ana Júlia Poletto
+    corresponding: true
+    email: anajplttnd@gmail.com
+    affiliations:
+      - ref: ufsc
+  - name: Maria Alice Neves
+    affiliations:
+      - ref: ufsc
+  - name: Fernanda Maria Cordeiro de Oliveira
+    affiliations:
+      - ref: ufsc
+  - name: Paulo Tamaso Mioto
+    affiliations:
+      - ref: ufsc
+affiliations:
+  - id: ufsc
+    name: Graduate Program in Biology of Fungi, Algae, and Plants, Federal University of Santa Catarina (UFSC)
+    city: Florianópolis
+    state: SC
+    country: Brazil
+date: today
+---
+
+# About {.unnumbered}
+
+This document contains **all data and all statistical analyses** of the manuscript. It is intended for readers who want to (i) inspect the plant-level data, (ii) see exactly how each test was specified, and (iii) reproduce every reported value.
+
+::: {.callout-note}
+## How to use this document
+
+- **Read:** analyses are organised by manuscript figure. Some codes and raw data are hidden by default; click *Show* under any output, or use the **`</> Code`** menu (top right) to show all code.
+- **Data:** plant-level data are available for download as CSV files in *Data*.
+- **Scripts:** the complete source of this document (data and code) can be downloaded from **`</> Code` → View Source**.
+:::
+
+# Setup {.unnumbered}
+
+```{r}
+#| label: setup
+
+library(dplyr)     
+library(car)       
+library(emmeans)   
+library(nlme)      
+library(knitr)     
+
+
+options(contrasts = c("contr.sum", "contr.poly"))
+options(knitr.kable.NA = "")
+
+alpha <- 0.05      
+```
+
+```{r}
+#| label: helpers
+#| code-fold: true
+#| code-summary: "Show helper functions"
+
+# p value with 4 decimals, used in the tables of this document
+fmt_p4 <- function(p) ifelse(is.na(p), "", ifelse(p < 1e-4, "< 0.0001", sprintf("%.4f", p)))
+
+# Table with rounded numbers and formatted p values
+tab <- function(df, caption = NULL, digits = 3) {
+  df <- as.data.frame(df)
+  is_p <- names(df) %in% c("p", "p.value", "Pr(>F)", "p-value", "p (Shapiro-Wilk)", "p (Levene)")
+  for (j in which(is_p)) df[[j]] <- fmt_p4(df[[j]])
+  kable(df, digits = digits, caption = caption, row.names = FALSE)
+}
+
+# Two-way ANOVA Type III
+
+fit_anova <- function(data, var, transform = c("none", "log")) {
+  transform <- match.arg(transform)
+  d <- data |> filter(!is.na(.data[[var]]))
+  response <- if (transform == "log") paste0("log(", var, ")") else var
+  f <- as.formula(paste(response, "~ inoculation * nacl"))
+  m <- eval(bquote(lm(.(f), data = d)))   
+  list(var = var, transform = transform, data = d, model = m,
+       anova    = car::Anova(m, type = "III"),
+       shapiro  = shapiro.test(residuals(m)),
+       levene   = car::leveneTest(f, data = d, center = median))
+}
+
+anova_table <- function(res) {
+  a <- as.data.frame(res$anova)
+  a <- a[rownames(a) != "(Intercept)", ]
+  labels <- c(inoculation = "Inoculation (ECM vs NM)", nacl = "NaCl",
+              "inoculation:nacl" = "Inoculation × NaCl", Residuals = "Residuals")
+  data.frame(Term = labels[rownames(a)], SS = a$`Sum Sq`, df = a$Df,
+             F = a$`F value`, p = a$`Pr(>F)`)
+}
+
+assumptions <- function(res) {
+  data.frame(n = nrow(res$data), Scale = res$transform,
+             `W (Shapiro-Wilk)` = unname(res$shapiro$statistic),
+             `p (Shapiro-Wilk)` = res$shapiro$p.value,
+             `F (Levene)` = res$levene[1, "F value"],
+             `p (Levene)` = res$levene[1, "Pr(>F)"], check.names = FALSE)
+}
+
+p_term <- function(res, term) res$anova[term, "Pr(>F)"]
+
+# Post hoc 
+
+posthoc <- function(res) {
+  m <- res$model
+  type <- if (res$transform == "log") "response" else NULL
+  out <- list()
+  if (p_term(res, "inoculation:nacl") < alpha) {
+    out$inoc_within_nacl <- summary(pairs(emmeans(m, ~ inoculation | nacl, type = type),
+                                          reverse = TRUE, adjust = "bonferroni"))
+    out$nacl_within_inoc <- summary(pairs(emmeans(m, ~ nacl | inoculation, type = type),
+                                          adjust = "bonferroni"))
+  } else {
+    if (p_term(res, "inoculation") < alpha)
+      out$inoculation <- summary(pairs(emmeans(m, ~ inoculation, type = type), reverse = TRUE))
+    if (p_term(res, "nacl") < alpha)
+      out$nacl <- summary(pairs(emmeans(m, ~ nacl, type = type), adjust = "tukey"))
+  }
+  out
+}
+
+# CSV download links embedded in the page
+
+csv_link <- function(df, file, label = file) {
+  tmp <- tempfile(fileext = ".csv")
+  write.csv(df, tmp, row.names = FALSE, na = "NA")
+  b64 <- jsonlite::base64_enc(readBin(tmp, "raw", file.info(tmp)$size))
+  sprintf('<a href="data:text/csv;base64,%s" download="%s">%s</a>', gsub("\n", "", b64), file, label)
+}
+```
+
+# Data {.unnumbered}
+
+All data are plant-level values. Columns `id`, `inoculation` and `nacl_mM` identify the plant and its treatment in every dataset; `id` links the datasets.
+
+```{r}
+#| label: data-biomass
+#| code-fold: true
+#| code-summary: "Show data: biomass (2 MAS)"
+
+biomass_raw <- read.csv(text = "
+id,inoculation,nacl_mM,leaf_fw,leaf_dw,stem_fw,stem_dw,root_fw,root_dw
+31,NM,0,0.813,0.1241,0.522,0.1777,2.844,0.7124
+33,NM,0,2.085,0.488,2.052,0.7068,10.83,2.7529
+34,NM,0,2.001,0.3609,1.039,0.3423,12.978,4.1029
+35,NM,0,1.434,0.3562,0.904,0.3208,3.662,0.8335
+38,NM,0,2.407,0.5248,1.789,0.5629,5.966,1.6021
+36,NM,250,1.47,0.3433,1.016,0.4129,12.261,2.3011
+37,NM,250,2.49,0.4924,1.067,0.3953,12.521,3.2311
+39,NM,250,2.765,0.4855,0.884,0.3087,15.881,3.4985
+40,NM,250,2.178,0.436,0.664,0.2328,8.57,1.687
+44,NM,250,3.083,0.5561,1.297,0.4351,22.875,5.9423
+32,NM,500,1.647,0.267,0.517,0.2149,4.073,1.0015
+41,NM,500,2.012,0.3434,0.463,0.1923,6.361,1.6178
+42,NM,500,2.07,0.3249,0.761,0.2828,8.126,1.956
+43,NM,500,3.573,0.605,1.175,0.5127,16.01,6.77
+45,NM,500,3.884,0.6435,0.846,0.316,8.693,2.6523
+7,ECM,0,1.969,0.3798,0.872,0.2995,3.232,0.9547
+10,ECM,0,2.705,0.5527,1.541,0.5564,10.915,2.7855
+25,ECM,0,2.976,0.5631,1.883,0.6113,9.12,2.1625
+27,ECM,0,1.97,0.4449,1.918,0.674,3.691,1.3841
+30,ECM,0,1.625,0.3201,1.032,0.3738,7.32,1.931
+12,ECM,250,2.596,0.3768,0.852,0.2784,5.205,1.1202
+13,ECM,250,2.755,0.4774,1.125,0.3746,7.784,2.8787
+14,ECM,250,2.47,0.4513,0.791,0.3174,7.558,2.2408
+16,ECM,250,3.309,0.5029,0.823,0.2744,5.479,1.503
+29,ECM,250,2.581,0.4342,0.833,0.259,5.63,1.3472
+8,ECM,500,1.316,0.2424,0.716,0.2562,4.104,1.271
+9,ECM,500,2.307,0.4259,0.475,0.1476,4.24,1.5131
+20,ECM,500,1.749,0.3384,0.701,0.3008,4.504,1.8285
+22,ECM,500,NA,NA,0.707,0.2993,4.673,1.7344
+24,ECM,500,2.825,0.5761,0.781,0.3081,3.596,1.247")
+```
+
+```{r}
+#| label: data-anatomy
+#| code-fold: true
+#| code-summary: "Show data: leaf anatomy (2 MAS)"
+
+anatomy_raw <- read.csv(text = "
+id,inoculation,nacl_mM,measurement,pp_um,sp_um
+31,NM,0,1,53.918,232.279
+31,NM,0,2,49.57,201.831
+31,NM,0,3,57.976,203.57
+31,NM,0,4,57.976,190.521
+31,NM,0,5,51.889,202.7
+33,NM,0,1,82.616,271.427
+33,NM,0,2,86.095,258.378
+33,NM,0,3,93.052,287.087
+33,NM,0,4,84.645,273.167
+33,NM,0,5,71.311,274.907
+34,NM,0,1,64.354,201.757
+34,NM,0,2,55.657,208.715
+34,NM,0,3,53.918,202.627
+34,NM,0,4,56.527,241.761
+34,NM,0,5,57.397,220.89
+35,NM,0,1,66.093,144.361
+35,NM,0,2,72.18,140.013
+35,NM,0,3,91.313,166.972
+35,NM,0,4,78.268,174.798
+35,NM,0,5,73.92,278.286
+38,NM,0,1,67.832,225.238
+38,NM,0,2,66.963,255.675
+38,NM,0,3,73.92,252.197
+38,NM,0,4,71.311,306.984
+38,NM,0,5,61.745,223.499
+36,NM,250,1,147.853,146.1
+36,NM,250,2,142.055,129.287
+36,NM,250,3,140.21,137.404
+36,NM,250,4,139.951,133.925
+36,NM,250,5,147.853,147.405
+37,NM,250,1,99.728,254.829
+37,NM,250,2,106.106,249.61
+37,NM,250,3,96.883,274.832
+37,NM,250,4,102.047,258.308
+37,NM,250,5,89.226,245.262
+39,NM,250,1,79.471,240.913
+39,NM,250,2,80.631,204.385
+39,NM,250,3,79.761,214.822
+39,NM,250,4,98.613,232.216
+39,NM,250,5,69.472,220.91
+40,NM,250,1,140.025,206.124
+40,NM,250,2,145.244,234.535
+40,NM,250,3,153.702,201.776
+40,NM,250,4,124.37,265.265
+40,NM,250,5,152.487,250.48
+44,NM,250,1,86.103,220.91
+44,NM,250,2,84.943,255.698
+44,NM,250,3,91.938,216.561
+44,NM,250,4,89.984,265.265
+44,NM,250,5,79.998,252.22
+32,NM,500,1,117.466,213.952
+32,NM,500,2,107.024,282.66
+32,NM,500,3,108.765,238.304
+32,NM,500,4,112.245,275.702
+32,NM,500,5,93.103,282.66
+41,NM,500,1,105.428,155.68
+41,NM,500,2,147.016,201.776
+41,NM,500,3,126.026,155.68
+41,NM,500,4,128.777,201.776
+41,NM,500,5,147.016,155.68
+42,NM,500,1,227.971,181.772
+42,NM,500,2,217.529,186.121
+42,NM,500,3,226.23,171.335
+42,NM,500,4,231.451,180.902
+42,NM,500,5,207.958,195.688
+43,NM,500,1,389.812,287.878
+43,NM,500,2,313.242,274.832
+43,NM,500,3,381.111,262.656
+43,NM,500,4,389.812,237.434
+43,NM,500,5,313.242,274.832
+45,NM,500,1,219.13,258.668
+45,NM,500,2,271.884,301.006
+45,NM,500,3,244.058,233.149
+45,NM,500,4,216.812,234.889
+45,NM,500,5,248.696,243.589
+7,ECM,0,1,127.594,178.019
+7,ECM,0,2,138.614,200.997
+7,ECM,0,3,131.642,220.08
+7,ECM,0,4,126.133,185.285
+7,ECM,0,5,114.824,192.244
+10,ECM,0,1,88.148,179.195
+10,ECM,0,2,133.092,185.285
+10,ECM,0,3,100.036,179.195
+10,ECM,0,4,99.166,170.497
+10,ECM,0,5,93.947,209.641
+25,ECM,0,1,86.118,164.407
+25,ECM,0,2,82.349,165.277
+25,ECM,0,3,81.189,173.976
+25,ECM,0,4,66.111,199.203
+25,ECM,0,5,89.598,171.245
+27,ECM,0,1,94.237,157.448
+27,ECM,0,2,70.46,170.497
+27,ECM,0,3,84.088,174.846
+27,ECM,0,4,86.388,166.727
+27,ECM,0,5,87.858,178.325
+30,ECM,0,1,73.94,171.366
+30,ECM,0,2,82.639,173.976
+30,ECM,0,3,99.166,184.415
+30,ECM,0,4,96.557,166.147
+30,ECM,0,5,96.267,210.511
+12,ECM,250,1,372.309,315.709
+12,ECM,250,2,275.752,287.878
+12,ECM,250,3,321.856,299.185
+12,ECM,250,4,337.514,273.963
+12,ECM,250,5,340.993,273.093
+13,ECM,250,1,293.493,200
+13,ECM,250,2,240.711,322.323
+13,ECM,250,3,240.131,327.55
+13,ECM,250,4,216.929,303.158
+13,ECM,250,5,237.81,348.457
+14,ECM,250,1,168.787,314.802
+14,ECM,250,2,106.096,244.814
+14,ECM,250,3,152.547,328.451
+14,ECM,250,4,182.128,221.29
+14,ECM,250,5,163.567,254.397
+16,ECM,250,1,220.08,265.723
+16,ECM,250,2,190.504,249.17
+16,ECM,250,3,216.6,300.163
+16,ECM,250,4,164.407,278.412
+16,ECM,250,5,136.571,286.243
+29,ECM,250,1,180.935,177.488
+29,ECM,250,2,176.296,187.928
+29,ECM,250,3,157.738,147.906
+29,ECM,250,4,139.761,194.018
+29,ECM,250,5,161.798,177.488
+8,ECM,500,1,164.452,287.983
+8,ECM,500,2,204.477,205.329
+8,ECM,500,3,194.036,255.791
+8,ECM,500,4,184.465,247.961
+8,ECM,500,5,208.828,252.311
+9,ECM,500,1,212.951,292.333
+9,ECM,500,2,215.789,218.38
+9,ECM,500,3,204.477,191.408
+9,ECM,500,4,167.933,205.329
+9,ECM,500,5,235.802,279.282
+20,ECM,500,1,216.659,197.499
+20,ECM,500,2,207.958,207.069
+20,ECM,500,3,210.568,173.138
+20,ECM,500,4,202.737,149.647
+20,ECM,500,5,184.465,187.928
+22,ECM,500,1,214.049,192.278
+22,ECM,500,2,202.737,184.448
+22,ECM,500,3,180.114,167.047
+22,ECM,500,4,189.685,199.239
+22,ECM,500,5,250.594,204.459
+24,ECM,500,1,194.906,180.968
+24,ECM,500,2,201.867,294.943
+24,ECM,500,3,208.828,177.488
+24,ECM,500,4,190.556,240.131
+24,ECM,500,5,236.672,186.188")
+```
+
+```{r}
+#| label: data-fluorescence
+#| code-fold: true
+#| code-summary: "Show data: chlorophyll fluorescence (1 and 2 MAS)"
+
+fluorescence_raw <- read.csv(text = "
+id,inoculation,nacl_mM,time,fv_fm,phi_psii,etr
+31,NM,0,1MAS,0.741,0.645,17.8794
+33,NM,0,1MAS,0.8005,0.669,18.54468
+34,NM,0,1MAS,0.785,0.741,20.54052
+35,NM,0,1MAS,0.736,0.673,18.65556
+38,NM,0,1MAS,0.758,0.7205,19.97226
+36,NM,250,1MAS,0.7395,0.6215,17.22798
+37,NM,250,1MAS,0.768,0.749,20.76228
+39,NM,250,1MAS,0.709,0.718,19.90296
+40,NM,250,1MAS,0.7565,0.6725,18.6417
+44,NM,250,1MAS,0.7835,0.6705,18.58626
+32,NM,500,1MAS,0.751,0.608,16.85376
+41,NM,500,1MAS,0.7955,0.696,19.29312
+42,NM,500,1MAS,0.742,0.708,19.62576
+43,NM,500,1MAS,0.7825,0.7735,21.44142
+45,NM,500,1MAS,0.7565,0.663,18.37836
+7,ECM,0,1MAS,0.7945,0.692,19.18224
+10,ECM,0,1MAS,0.7805,0.7115,19.72278
+25,ECM,0,1MAS,0.7875,0.6645,18.41994
+27,ECM,0,1MAS,0.747,0.6925,19.1961
+30,ECM,0,1MAS,0.724,0.7255,20.11086
+12,ECM,250,1MAS,0.8045,0.723,20.04156
+13,ECM,250,1MAS,0.7605,0.685,18.9882
+14,ECM,250,1MAS,0.784,0.6775,18.7803
+16,ECM,250,1MAS,0.749,0.6495,18.00414
+29,ECM,250,1MAS,0.769,0.6815,18.89118
+8,ECM,500,1MAS,0.7395,0.6465,17.92098
+9,ECM,500,1MAS,0.798,0.709,19.65348
+20,ECM,500,1MAS,0.774,0.7045,19.52874
+22,ECM,500,1MAS,0.722,0.6295,17.44974
+24,ECM,500,1MAS,0.762,0.634,17.57448
+31,NM,0,2MAS,0.741,0.5255,10.4049
+33,NM,0,2MAS,0.779,0.6545,16.575593
+34,NM,0,2MAS,0.7545,0.6065,15.010875
+35,NM,0,2MAS,0.7435,0.518,13.461525
+38,NM,0,2MAS,0.7635,0.6045,15.9588
+36,NM,250,2MAS,0.721,0.548,12.8232
+37,NM,250,2MAS,0.757,0.5695,11.2761
+39,NM,250,2MAS,0.785,0.6275,13.344833
+40,NM,250,2MAS,0.7615,0.531,11.608987
+44,NM,250,2MAS,0.7665,0.6275,14.49525
+32,NM,500,2MAS,0.681,0.511,8.4315
+41,NM,500,2MAS,0.746,0.5245,7.417929
+42,NM,500,2MAS,0.724,0.4515,7.44975
+43,NM,500,2MAS,0.718,0.4815,5.2965
+45,NM,500,2MAS,0.7085,0.5115,9.645429
+7,ECM,0,2MAS,0.782,0.632,8.938286
+10,ECM,0,2MAS,0.768,0.583,13.4673
+25,ECM,0,2MAS,0.7675,0.652,17.2128
+27,ECM,0,2MAS,0.73,0.5145,12.394305
+30,ECM,0,2MAS,0.7215,0.539,11.116875
+12,ECM,250,2MAS,0.771,0.636,12.292971
+13,ECM,250,2MAS,0.757,0.615,11.415937
+14,ECM,250,2MAS,0.7125,0.545,9.991667
+16,ECM,250,2MAS,0.7655,0.6,11
+29,ECM,250,2MAS,0.7585,0.631,15.20079
+8,ECM,500,2MAS,0.619,0.546,9.009
+9,ECM,500,2MAS,0.759,0.53,8.745
+20,ECM,500,2MAS,0.717,0.502,9.203333
+22,ECM,500,2MAS,NA,NA,NA
+24,ECM,500,2MAS,0.724,0.505,9.72125")
+```
+
+```{r}
+#| label: data-presalt
+#| code-fold: true
+#| code-summary: "Show data: chlorophyll fluorescence immediately before salt onset (covariate)"
+
+presalt_raw <- read.csv(text = "
+id,fv_fm,phi_psii,etr
+7,0.7785,0.6895,21.2413
+8,0.758,0.674,15.1872
+9,0.7705,0.7085,20.545
+10,0.752,0.62,15.036
+12,0.765,0.6765,17.5265
+13,0.7565,0.6475,15.0576
+14,0.771,0.6685,15.9748
+16,0.7575,0.679,16.9141
+20,0.751,0.6185,17.4226
+22,0.7635,0.641,17.175
+24,0.7105,0.6265,15.6558
+25,0.745,0.611,15.4849
+27,0.7355,0.579,14.9955
+29,0.7695,0.657,17.3864
+30,0.7445,0.656,17.4316
+31,0.759,0.6095,16.4881
+32,0.7245,0.57,13.6072
+33,0.7785,0.671,18.4525
+34,0.7665,0.6885,16.3892
+35,0.7775,0.693,16.2803
+36,0.772,0.655,15.1296
+37,0.754,0.667,16.9726
+38,0.7475,0.6395,14.3244
+39,0.747,0.6915,14.6584
+40,0.7855,0.7025,15.6482
+41,0.7455,0.5515,14.3597
+42,0.75,0.6545,15.9429
+43,0.772,0.6665,14.4363
+44,0.774,0.6805,15.4062
+45,0.742,0.6265,13.9584")
+```
+
+## Data dictionary {.unnumbered}
+
+| Dataset | Column | Description | Unit |
+|:--|:--|:--|:--|
+| all | `id` | Plant identifier | — |
+| all | `inoculation` | ECM = inoculated with *Thelephora* sp.; NM = non-mycorrhizal | — |
+| all | `nacl_mM` | NaCl concentration of the irrigation solution | mM |
+| biomass | `leaf_fw`, `stem_fw`, `root_fw` | Fresh weight at harvest (2 MAS); `leaf_fw` includes the leaf sampled for anatomy | g |
+| biomass | `leaf_dw`, `stem_dw`, `root_dw` | Dry weight after 72 h at 70 °C | g |
+| biomass | `leaf_water` | Leaf water content = (leaf_fw − leaf_dw) / leaf_fw × 100 (computed in this document) | % |
+| anatomy | `measurement` | Measurement number (five per leaf, one leaf per plant) | — |
+| anatomy | `pp_um`, `sp_um` | Palisade (PP) and spongy (SP) parenchyma thickness, measured in ImageJ | µm |
+| anatomy | `mesophyll_um`, `pp_sp` | Mesophyll = PP + SP; PP/SP ratio (computed per measurement in this document) | µm; — |
+| fluorescence | `time` | 1MAS or 2MAS | — |
+| fluorescence, pre-salt | `fv_fm` | Maximum quantum efficiency of PSII (12 h dark adaptation) | — |
+| fluorescence, pre-salt | `phi_psii` | Effective quantum yield of PSII (40 min at ~80 µmol m^−2^ s^−1^) | — |
+| fluorescence, pre-salt | `etr` | Electron transport rate = Φ~PSII~ × 66 × α × 0.5, where α is leaf absorptance | µmol m^−2^ s^−1^ |
+
+## Data preparation {.unnumbered}
+
+```{r}
+#| label: data-prep
+
+nacl_levels <- function(x) factor(x, levels = c(0, 250, 500), labels = c("0 mM", "250 mM", "500 mM"))
+inoc_levels <- function(x) factor(x, levels = c("NM", "ECM"))
+
+biomass <- biomass_raw |>
+  mutate(inoculation = inoc_levels(inoculation), nacl = nacl_levels(nacl_mM),
+         leaf_water = 100 * (leaf_fw - leaf_dw) / leaf_fw)
+
+anatomy_measurements <- anatomy_raw |>
+  mutate(inoculation = inoc_levels(inoculation), nacl = nacl_levels(nacl_mM),
+         mesophyll_um = pp_um + sp_um,
+         pp_sp = pp_um / sp_um)
+
+anatomy <- anatomy_measurements |>
+  group_by(id, inoculation, nacl) |>
+  summarise(across(c(mesophyll_um, pp_um, sp_um, pp_sp), mean), n_measurements = n(),
+            .groups = "drop")
+
+fluorescence <- fluorescence_raw |>
+  mutate(id = factor(id), inoculation = inoc_levels(inoculation), nacl = nacl_levels(nacl_mM),
+         time = factor(time, levels = c("1MAS", "2MAS"), labels = c("1 MAS", "2 MAS")))
+
+presalt <- presalt_raw |> mutate(id = factor(id, levels = levels(fluorescence$id)))
+
+# Consistency checks
+stopifnot(nrow(biomass) == 30, all(table(anatomy$id) == 1), all(anatomy$n_measurements == 5),
+          nrow(presalt) == 30, setequal(presalt$id, fluorescence$id))
+```
+
+## Download {.unnumbered}
+
+```{r}
+#| label: downloads
+#| results: asis
+cat(paste0("- ", c(
+  csv_link(biomass_raw, "Gopposita_biomass_2MAS.csv", "Biomass"),
+  csv_link(anatomy_raw, "Gopposita_leaf_anatomy_measurements_2MAS.csv", "Leaf anatomy"),
+  csv_link(fluorescence_raw, "Gopposita_fluorescence_1MAS_2MAS.csv", "Chlorophyll fluorescence"),
+  csv_link(presalt_raw, "Gopposita_fluorescence_presalt.csv", "Chlorophyll fluorescence before salt onset, covariate")
+), collapse = "\n"), "\n")
+```
+
+# Analyses
+
+## Leaf water content (Fig. 2) {#sec-water}
+
+```{r}
+#| label: water
+res_water <- fit_anova(biomass, "leaf_water")
+ph_water  <- posthoc(res_water)
+
+tab(anova_table(res_water), "Two-way ANOVA (Type III)")
+tab(assumptions(res_water), "Assumptions (model residuals)")
+tab(ph_water$inoc_within_nacl, "ECM − NM within each NaCl level (estimated marginal means, Bonferroni)")
+tab(ph_water$nacl_within_inoc, "Between NaCl levels within each inoculation group (Bonferroni)")
+```
+
+## Fresh weight (Fig. 3) {#sec-fw}
+
+### Leaves
+
+```{r}
+#| label: fw-leaves
+res_fw_leaf <- fit_anova(biomass, "leaf_fw")
+
+tab(anova_table(res_fw_leaf), "Two-way ANOVA (Type III)")
+tab(assumptions(res_fw_leaf), "Assumptions")
+```
+
+### Stems
+
+```{r}
+#| label: fw-stems
+res_fw_stem <- fit_anova(biomass, "stem_fw")
+ph_fw_stem  <- posthoc(res_fw_stem)
+hc3_stem    <- car::Anova(res_fw_stem$model, type = "III", white.adjust = "hc3")
+
+tab(anova_table(res_fw_stem), "Two-way ANOVA (Type III)")
+tab(assumptions(res_fw_stem), "Assumptions")
+tab(data.frame(Term = rownames(hc3_stem), df = hc3_stem$Df, F = hc3_stem$F, p = hc3_stem$`Pr(>F)`),
+    "Two-way ANOVA (Type III) with HC3 heteroscedasticity-consistent standard errors")
+tab(ph_fw_stem$nacl, "Tukey HSD between NaCl levels (ECM and NM pooled)")
+```
+
+### Roots
+
+```{r}
+#| label: fw-roots
+res_fw_root <- fit_anova(biomass, "root_fw")
+ph_fw_root  <- posthoc(res_fw_root)
+
+tab(anova_table(res_fw_root), "Two-way ANOVA (Type III)")
+tab(assumptions(res_fw_root), "Assumptions")
+tab(ph_fw_root$inoculation, "ECM − NM (NaCl levels pooled)")
+```
+
+## Dry weight (Fig. S2) {#sec-dw}
+
+```{r}
+#| label: dw
+res_dw_leaf     <- fit_anova(biomass, "leaf_dw")
+res_dw_stem     <- fit_anova(biomass, "stem_dw")
+res_dw_root     <- fit_anova(biomass, "root_dw")
+res_dw_root_log <- fit_anova(biomass, "root_dw", transform = "log")
+ph_dw_stem      <- posthoc(res_dw_stem)
+
+tab(bind_rows(Leaves = anova_table(res_dw_leaf), Stems = anova_table(res_dw_stem),
+              Roots = anova_table(res_dw_root), `Roots (log)` = anova_table(res_dw_root_log),
+              .id = "Organ"), "Two-way ANOVAs (Type III)")
+tab(bind_rows(Leaves = assumptions(res_dw_leaf), Stems = assumptions(res_dw_stem),
+              Roots = assumptions(res_dw_root), `Roots (log)` = assumptions(res_dw_root_log),
+              .id = "Organ"), "Assumptions")
+tab(ph_dw_stem$nacl, "Stem dry weight: Tukey HSD between NaCl levels (ECM and NM pooled)")
+```
+
+## Leaf anatomy (Fig. 5) {#sec-anatomy}
+
+### Mesophyll
+
+```{r}
+#| label: anat-mesophyll
+res_meso <- fit_anova(anatomy, "mesophyll_um")
+ph_meso  <- posthoc(res_meso)
+
+tab(anova_table(res_meso), "Two-way ANOVA (Type III)")
+tab(assumptions(res_meso), "Assumptions")
+tab(ph_meso$inoc_within_nacl, "ECM − NM within each NaCl level (Bonferroni)")
+tab(ph_meso$nacl_within_inoc, "Between NaCl levels within each inoculation group (Bonferroni)")
+```
+
+### Palisade parenchyma (log scale)
+
+```{r}
+#| label: anat-pp
+res_pp <- fit_anova(anatomy, "pp_um", transform = "log")
+ph_pp  <- posthoc(res_pp)
+
+tab(anova_table(res_pp), "Two-way ANOVA (Type III) on log(PP)")
+tab(assumptions(res_pp), "Assumptions")
+tab(ph_pp$inoculation, "ECM / NM, ratio of back-transformed estimated marginal means (NaCl levels pooled)")
+tab(ph_pp$nacl, "Tukey HSD between NaCl levels, ratios (ECM and NM pooled)")
+```
+
+### Spongy parenchyma 
+```{r}
+#| label: anat-sp
+res_sp <- fit_anova(anatomy, "sp_um", transform = "log")
+
+tab(anova_table(res_sp), "Two-way ANOVA (Type III) on log(SP)")
+tab(assumptions(res_sp), "Assumptions")
+```
+
+### PP/SP ratio
+
+```{r}
+#| label: anat-ppsp
+res_ppsp <- fit_anova(anatomy, "pp_sp", transform = "log")
+ph_ppsp  <- posthoc(res_ppsp)
+
+tab(anova_table(res_ppsp), "Two-way ANOVA (Type III) on log(PP/SP)")
+tab(assumptions(res_ppsp), "Assumptions")
+tab(ph_ppsp$inoculation, "ECM / NM, ratio of back-transformed estimated marginal means (NaCl levels pooled)")
+tab(ph_ppsp$nacl, "Tukey HSD between NaCl levels, ratios (ECM and NM pooled)")
+```
+
+## Chlorophyll fluorescence (Fig. 6 and Fig. S1) {#sec-fluor}
+
+```{r}
+#| label: lmm-functions
+#| code-fold: true
+#| code-summary: "Show mixed-model functions"
+fit_lmm <- function(var, logit = FALSE) {
+  x <- fluorescence |>
+    select(id, inoculation, nacl, time, y = all_of(var)) |>
+    filter(!is.na(y)) |>
+    left_join(presalt |> select(id, covariate = all_of(var)), by = "id") |>
+    as.data.frame()
+  if (logit) { x$y <- qlogis(x$y); x$covariate <- qlogis(x$covariate) }
+  f_full    <- y ~ inoculation * nacl * time + covariate
+  f_reduced <- y ~ inoculation + nacl + time + inoculation:nacl + inoculation:time + nacl:time + covariate
+  m_full    <- lme(f_full,    random = ~ 1 | id, data = x, method = "ML")
+  m_reduced <- lme(f_reduced, random = ~ 1 | id, data = x, method = "ML")
+  dAIC      <- AIC(m_reduced) - AIC(m_full)
+  f_sel     <- if (dAIC > 2) f_full else f_reduced
+  m         <- lme(f_sel, random = ~ 1 | id, data = x, method = "REML")
+  r         <- residuals(m, type = "normalized")
+  list(var = var, logit = logit, data = x, model = m,
+       aic = data.frame(Model = c("Full (with three-way interaction)", "Reduced (two-way interactions only)"),
+                        AIC = c(AIC(m_full), AIC(m_reduced))),
+       dAIC = dAIC, selected = if (dAIC > 2) "full" else "reduced",
+       anova = anova(m, type = "marginal"),
+       shapiro = shapiro.test(r),
+       levene = car::leveneTest(r ~ inoculation * nacl * time, data = x, center = median))
+}
+
+lmm_table <- function(res) {
+  a <- as.data.frame(res$anova)
+  a <- a[rownames(a) != "(Intercept)", ]
+  labels <- c(inoculation = "Inoculation", nacl = "NaCl", time = "Time", covariate = "Covariate (pre-salt value)",
+              "inoculation:nacl" = "Inoculation × NaCl", "inoculation:time" = "Inoculation × time",
+              "nacl:time" = "NaCl × time", "inoculation:nacl:time" = "Inoculation × NaCl × time")
+  data.frame(Term = labels[rownames(a)], `num df` = a$numDF, `den df` = a$denDF,
+             F = a$`F-value`, p = a$`p-value`, check.names = FALSE)
+}
+
+lmm_assumptions <- function(res) {
+  data.frame(`n observations` = nrow(res$data), `n plants` = length(unique(res$data$id)),
+             `random-intercept SD` = as.numeric(VarCorr(res$model)["(Intercept)", "StdDev"]),
+             `residual SD` = res$model$sigma,
+             `W (Shapiro-Wilk)` = unname(res$shapiro$statistic), `p (Shapiro-Wilk)` = res$shapiro$p.value,
+             `p (Levene)` = res$levene[1, "Pr(>F)"], check.names = FALSE)
+}
+```
+
+```{r}
+#| label: lmm-fit
+lmm_fvfm <- fit_lmm("fv_fm", logit = TRUE)
+lmm_phi  <- fit_lmm("phi_psii")
+lmm_etr  <- fit_lmm("etr")
+```
+
+### Models and comparisons between NaCl levels and times (Fig. 6)
+
+#### F~v~/F~m~ (logit scale)
+
+```{r}
+#| label: fig6-fvfm
+tab(lmm_fvfm$aic, sprintf("ΔAIC (reduced − full) = %.2f → %s model retained", lmm_fvfm$dAIC, lmm_fvfm$selected))
+tab(lmm_table(lmm_fvfm), "Marginal (Type III) F tests, REML fit")
+tab(lmm_assumptions(lmm_fvfm), "Model summary and assumptions (normalized residuals)")
+tab(emmeans(lmm_fvfm$model, ~ nacl * time, data = lmm_fvfm$data),
+    "Estimated marginal means, adjusted for the covariate (logit scale)")
+tab(summary(pairs(emmeans(lmm_fvfm$model, ~ nacl | time, data = lmm_fvfm$data), adjust = "bonferroni")),
+    "Between NaCl levels within each time (ECM and NM pooled, Bonferroni)")
+tab(summary(pairs(emmeans(lmm_fvfm$model, ~ time | nacl, data = lmm_fvfm$data), adjust = "bonferroni")),
+    "Between times within each NaCl level (ECM and NM pooled, Bonferroni)")
+```
+
+#### Φ~PSII~
+
+```{r}
+#| label: fig6-phi
+tab(lmm_phi$aic, sprintf("ΔAIC (reduced − full) = %.2f → %s model retained", lmm_phi$dAIC, lmm_phi$selected))
+tab(lmm_table(lmm_phi), "Marginal (Type III) F tests, REML fit")
+tab(lmm_assumptions(lmm_phi), "Model summary and assumptions (normalized residuals)")
+tab(emmeans(lmm_phi$model, ~ nacl * time, data = lmm_phi$data),
+    "Estimated marginal means, adjusted for the covariate")
+tab(summary(pairs(emmeans(lmm_phi$model, ~ nacl | time, data = lmm_phi$data), adjust = "bonferroni")),
+    "Between NaCl levels within each time (ECM and NM pooled, Bonferroni)")
+tab(summary(pairs(emmeans(lmm_phi$model, ~ time | nacl, data = lmm_phi$data), adjust = "bonferroni")),
+    "Between times within each NaCl level (ECM and NM pooled, Bonferroni)")
+```
+
+#### ETR
+
+```{r}
+#| label: fig6-etr
+tab(lmm_etr$aic, sprintf("ΔAIC (reduced − full) = %.2f → %s model retained", lmm_etr$dAIC, lmm_etr$selected))
+tab(lmm_table(lmm_etr), "Marginal (Type III) F tests, REML fit")
+tab(lmm_assumptions(lmm_etr), "Model summary and assumptions (normalized residuals)")
+tab(emmeans(lmm_etr$model, ~ nacl * time, data = lmm_etr$data),
+    "Estimated marginal means, adjusted for the covariate")
+tab(summary(pairs(emmeans(lmm_etr$model, ~ nacl | time, data = lmm_etr$data), adjust = "bonferroni")),
+    "Between NaCl levels within each time (ECM and NM pooled, Bonferroni)")
+tab(summary(pairs(emmeans(lmm_etr$model, ~ time | nacl, data = lmm_etr$data), adjust = "bonferroni")),
+    "Between times within each NaCl level (ECM and NM pooled, Bonferroni)")
+```
+
+### ECM vs NM at each NaCl level and time (Fig. S1)
+
+```{r}
+#| label: figS1
+tab(summary(pairs(emmeans(lmm_fvfm$model, ~ inoculation | nacl * time, data = lmm_fvfm$data),
+                  reverse = TRUE, adjust = "none")),
+    "Fv/Fm (logit) — ECM − NM at each NaCl level and time (unadjusted)")
+tab(summary(pairs(emmeans(lmm_phi$model, ~ inoculation | nacl * time, data = lmm_phi$data),
+                  reverse = TRUE, adjust = "none")),
+    "ΦPSII — ECM − NM at each NaCl level and time (unadjusted)")
+tab(summary(pairs(emmeans(lmm_etr$model, ~ inoculation | nacl * time, data = lmm_etr$data),
+                  reverse = TRUE, adjust = "none")),
+    "ETR — ECM − NM at each NaCl level and time (unadjusted)")
+```
+
+# Computational environment {#sec-session .unnumbered}
+
+```{r}
+#| label: session
+sessionInfo()
+```

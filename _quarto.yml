@@ -1,0 +1,82 @@
+# =============================================================================
+# _quarto.yml — configuração da página de análises
+# -----------------------------------------------------------------------------
+# Vale para todos os .qmd desta pasta. O que é do documento (título, subtítulo,
+# autores, afiliação, data) continua no topo do analises_artigo_Guapira.qmd.
+# Se uma opção aparecer nos dois lugares, vale a do .qmd.
+#
+# Depois de editar, renderize de novo (botão Render no RStudio ou gerar_pagina.R).
+# Referência de todas as opções: https://quarto.org/docs/reference/formats/html.html
+# Indentação: use sempre 2 espaços, nunca Tab.
+# =============================================================================
+
+project:
+  type: default
+
+# ---- Idioma e data ----------------------------------------------------------
+lang: en                         # idioma dos rótulos automáticos (en, pt...)
+language:
+  title-block-published: "Last updated"   # rótulo acima da data
+  title-block-author-plural: "Authors"
+  title-block-affiliation-plural: "Affiliation"
+  toc-title-document: "Contents"
+date-format: "D MMMM YYYY"       # ex.: 25 November 2026 (para dd/mm/aaaa: "DD/MM/YYYY")
+
+format:
+  html:
+    # ---- Aparência ------------------------------------------------------------
+    # Tema base + ajustes finos no custom.scss (cores, fontes, largura).
+    # Outros temas: flatly, litera, journal, lumen, sandstone, simplex, yeti...
+    # Galeria: https://quarto.org/docs/output-formats/html-themes.html
+    theme:
+      - cosmo
+      - custom.scss
+    title-block-banner: false    # true = faixa colorida atrás do título
+    fontsize: 1rem
+    linestretch: 1.5             # espaçamento entre linhas
+    page-layout: article         # article | full (usa toda a largura da tela)
+    smooth-scroll: true
+    anchor-sections: true        # ícone de link ao passar o mouse nos títulos
+    citations-hover: true
+    footnotes-hover: true
+
+    # ---- Sumário e numeração --------------------------------------------------
+    toc: true
+    toc-depth: 3                 # níveis de título no sumário (1 a 6)
+    toc-location: left           # left | right | body
+    toc-expand: 1                # quantos níveis aparecem abertos
+    number-sections: true
+    number-depth: 3
+
+    # ---- Código -----------------------------------------------------------------
+    code-fold: false             # código visível; para esconder um bloco: #| code-fold: true
+    code-summary: "Show code"    # texto do botão que mostra o código
+    code-copy: true              # botão de copiar nos blocos de código
+    code-overflow: wrap          # wrap = quebra linhas longas; scroll = barra lateral
+    code-line-numbers: false
+    highlight-style: github      # cores do código: github, atom-one, nord, dracula...
+    code-tools:
+      source: true               # menu "</> Code" → "View Source" (leitor baixa o .qmd)
+      toggle: true               # mostrar/esconder todo o código de uma vez
+
+    # ---- Figuras ----------------------------------------------------------------
+    fig-width: 7                 # polegadas (valor padrão; cada figura pode mudar)
+    fig-height: 4.2
+    fig-dpi: 150
+    fig-align: center
+    fig-cap-location: bottom     # top | bottom | margin
+
+    # ---- Tabelas ----------------------------------------------------------------
+    df-print: kable
+    tbl-cap-location: top
+
+    # ---- Arquivo final ----------------------------------------------------------
+    embed-resources: true        # um único .html com tudo dentro (fácil de enviar ou depositar)
+    html-math-method: mathjax    # como as equações são desenhadas
+
+# ---- Execução do código R -------------------------------------------------------
+execute:
+  echo: true                     # false = esconde todo o código da página
+  warning: false
+  message: false
+  freeze: false                  # auto = só reexecuta o código quando o .qmd muda
