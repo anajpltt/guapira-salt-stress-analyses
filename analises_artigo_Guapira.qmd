@@ -451,13 +451,13 @@ id,fv_fm,phi_psii,etr
 | all | `id` | Plant identifier | — |
 | all | `inoculation` | ECM = inoculated with *Thelephora* sp.; NM = non-mycorrhizal | — |
 | all | `nacl_mM` | NaCl concentration of the irrigation solution | mM |
-| biomass | `leaf_fw`, `stem_fw`, `root_fw` | Fresh weight at harvest (2 MAS); `leaf_fw` includes the leaf sampled for anatomy | g |
+| biomass | `leaf_fw`, `stem_fw`, `root_fw` | Fresh weight at harvest (2 MAS) | g |
 | biomass | `leaf_dw`, `stem_dw`, `root_dw` | Dry weight after 72 h at 70 °C | g |
 | biomass | `leaf_water` | Leaf water content = (leaf_fw − leaf_dw) / leaf_fw × 100 (computed in this document) | % |
 | anatomy | `measurement` | Measurement number (five per leaf, one leaf per plant) | — |
 | anatomy | `pp_um`, `sp_um` | Palisade (PP) and spongy (SP) parenchyma thickness, measured in ImageJ | µm |
 | anatomy | `mesophyll_um`, `pp_sp` | Mesophyll = PP + SP; PP/SP ratio (computed per measurement in this document) | µm; — |
-| fluorescence | `time` | 1MAS or 2MAS | — |
+| fluorescence | `time` | Time of measurement: 1MAS or 2MAS (1 or 2 months after the onset of salt treatment, MAS) | — |
 | fluorescence, pre-salt | `fv_fm` | Maximum quantum efficiency of PSII (12 h dark adaptation) | — |
 | fluorescence, pre-salt | `phi_psii` | Effective quantum yield of PSII (40 min at ~80 µmol m^−2^ s^−1^) | — |
 | fluorescence, pre-salt | `etr` | Electron transport rate = Φ~PSII~ × 66 × α × 0.5, where α is leaf absorptance | µmol m^−2^ s^−1^ |
