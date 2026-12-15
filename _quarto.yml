@@ -24,6 +24,7 @@ date-format: "D MMMM YYYY"       # ex.: 25 November 2026 (para dd/mm/aaaa: "DD/M
 
 format:
   html:
+    output-file: index.html      # nome do HTML gerado (index.html abre direto no GitHub Pages)
     # ---- Aparência ------------------------------------------------------------
     # Tema base + ajustes finos no custom.scss (cores, fontes, largura).
     # Outros temas: flatly, litera, journal, lumen, sandstone, simplex, yeti...
